@@ -8,6 +8,9 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 import json
 import urllib.parse
 import re
+import subprocess
+import tempfile
+import os
 
 def generate_image_specific_description(payload: dict) -> str:
     context = payload.get("context", {})
@@ -80,6 +83,50 @@ def generate_image_specific_description(payload: dict) -> str:
     return desc
 
 
+
+VOICE_MAP = {
+    # Kokoro US Female
+    "af_heart": "Samantha",
+    "af_bella": "Karen",
+    "af_sarah": "Moira",
+    "af_nicole": "Tessa",
+    "af_sky": "Kathy",
+    # Kokoro US Male
+    "am_adam": "Fred",
+    "am_michael": "Ralph",
+    # Kokoro UK
+    "bf_emma": "Karen",
+    "bf_isabella": "Moira",
+    "bm_george": "Daniel",
+    "bm_lewis": "Rishi",
+    # Boson Cloud voices
+    "default": "Samantha",
+    "eleanor": "Moira",
+    "oliver": "Daniel",
+    "chloe": "Karen",
+    "nora": "Tessa",
+    "marcus": "Fred",
+    "jake": "Rishi",
+}
+
+def synthesize_speech_wav(text: str, voice: str, speed: float, language: str) -> bytes:
+    mac_voice = "Lekha" if language == "hi" else VOICE_MAP.get(voice, "Samantha")
+    rate = max(90, min(360, int(175 * float(speed or 1.0))))
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+        tmp_path = tmp.name
+    try:
+        subprocess.run(
+            ["say", "-v", mac_voice, "-r", str(rate), "--file-format=WAVE", "--data-format=LEI16@22050", "-o", tmp_path, text],
+            check=True,
+            timeout=30,
+        )
+        with open(tmp_path, "rb") as f:
+            return f.read()
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
 class MockBackendHandler(BaseHTTPRequestHandler):
     def _send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -142,6 +189,28 @@ class MockBackendHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps(response).encode("utf-8"))
+        elif self.path == "/v1/speech":
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(content_length)
+            payload = json.loads(body.decode("utf-8"))
+            speech_text = payload.get("text", "")
+            voice = payload.get("voice", "af_heart")
+            speed = payload.get("speed", 1.0)
+            language = payload.get("language", "en")
+            try:
+                wav_bytes = synthesize_speech_wav(speech_text, voice, speed, language)
+                self.send_response(200)
+                self._send_cors_headers()
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(wav_bytes)))
+                self.end_headers()
+                self.wfile.write(wav_bytes)
+            except Exception as exc:
+                self.send_response(500)
+                self._send_cors_headers()
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"error": {"message": str(exc)}}).encode("utf-8"))
         else:
             self.send_response(404)
             self.end_headers()
