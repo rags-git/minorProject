@@ -4,7 +4,7 @@ Uses Python standard library (http.server) to run on http://127.0.0.1:8000.
 Generates completely dynamic, image-specific descriptions without repetitive template openings.
 """
 
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import json
 import urllib.parse
 import re
@@ -129,7 +129,9 @@ def synthesize_speech_wav(text: str, voice: str, speed: float, language: str) ->
 
 class MockBackendHandler(BaseHTTPRequestHandler):
     def _send_cors_headers(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin") or "*"
+        self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
 
@@ -155,6 +157,7 @@ class MockBackendHandler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps(response).encode("utf-8"))
         else:
             self.send_response(404)
+            self._send_cors_headers()
             self.end_headers()
 
     def do_POST(self):
@@ -213,10 +216,11 @@ class MockBackendHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps({"error": {"message": str(exc)}}).encode("utf-8"))
         else:
             self.send_response(404)
+            self._send_cors_headers()
             self.end_headers()
 
 if __name__ == "__main__":
-    server = HTTPServer(("127.0.0.1", 8000), MockBackendHandler)
+    server = ThreadingHTTPServer(("127.0.0.1", 8000), MockBackendHandler)
     print("Zero-dependency testing server running at http://127.0.0.1:8000")
     print("Serving custom, dynamic, image-specific descriptions without boilerplate openings.")
     print("Press Ctrl+C to stop.")
